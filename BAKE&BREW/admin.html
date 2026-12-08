@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin | Bake &amp; Brew</title>
+<meta name="robots" content="noindex,nofollow">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>try{var s=JSON.parse(localStorage.getItem('bb-session'));if(!s||!s.admin){document.documentElement.hidden=true;location.replace('login.html?next=admin.html');}}catch(e){document.documentElement.hidden=true;location.replace('login.html?next=admin.html');}</script>
+<link rel="stylesheet" href="style.css">
+<script src="script.js" defer></script>
+<style>
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:1rem;margin-bottom:1.5rem}
+.stat{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:1rem 1.2rem}
+.stat small{color:var(--muted);font-weight:600}
+.stat strong{display:block;font-family:'Fraunces',Georgia,serif;font-size:1.7rem;color:var(--brown)}
+.tabs{display:flex;gap:.5rem;margin-bottom:1rem;flex-wrap:wrap}
+.tabs button{background:#fff;color:var(--brown);box-shadow:var(--shadow)}
+.tabs button[aria-selected="true"]{background:var(--caramel);color:#fff}
+.toolbar{display:flex;gap:.6rem;flex-wrap:wrap;margin-bottom:1rem}
+.toolbar input{flex:1 1 220px;width:auto}
+.toolbar select{width:auto}
+.tbl-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:.92rem}
+th,td{text-align:left;padding:.65rem .7rem;border-bottom:1px solid #f0e2cf;vertical-align:top}
+th{color:var(--muted);font-size:.8rem;text-transform:uppercase;letter-spacing:.04em}
+td ul{margin:0;padding-left:1.1rem}
+.badge{display:inline-block;border-radius:999px;padding:.05rem .6rem;font-size:.75rem;font-weight:600;background:var(--cream);color:var(--brown)}
+.badge.paid{background:#e8f5e9;color:#1e4d24}
+.badge.cancelled{background:#fdecea;color:#8a1f14}
+.badge.ready,.badge.completed{background:#e3f0ff;color:#14447a}
+td select{width:auto;padding:.3rem .5rem;font-size:.85rem}
+.warn{background:#fff3cd;border:1px solid #e6cf7a;color:#6b5400;padding:.7rem 1rem;border-radius:10px;font-size:.88rem;margin-bottom:1rem}
+</style>
+</head>
+<body>
+<header class="site"><div class="container">
+  <a class="logo" href="index.html">Bake <span>&amp;</span> Brew <small style="font-size:.7rem;opacity:.7">Admin</small></a>
+  <nav aria-label="Admin"><ul><li><a href="index.html">View site</a></li></ul></nav>
+</div></header>
+<main id="main">
+
+<!-- Dashboard -->
+<div id="dash">
+  <div class="page-title"><h2>Admin Dashboard</h2><p>Orders and customer information</p></div>
+  <section class="block"><div class="container">
+    <p class="warn"><strong>Demo mode:</strong> data is read from this browser's localStorage, so you only see orders and accounts created in this same browser. See README-backend.txt to connect a real database.</p>
+    <div class="stats" id="stats"></div>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="tab-orders" aria-selected="true">Orders</button>
+      <button type="button" role="tab" id="tab-customers" aria-selected="false">Customers</button>
+    </div>
+
+    <div class="panel" id="orders-panel">
+      <div class="toolbar">
+        <input id="q" type="search" placeholder="Search order ID, name, phone, email, item…" aria-label="Search orders">
+        <select id="f-status" aria-label="Filter by status"><option value="">All statuses</option></select>
+        <select id="f-method" aria-label="Filter by payment"><option value="">All payments</option><option value="cod">Pay at pickup</option><option value="gcash">GCash</option><option value="maya">Maya</option><option value="card">Card</option></select>
+        <button type="button" id="export-orders">Export CSV</button>
+      </div>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Order</th><th>Date</th><th>Customer</th><th>Items</th><th>Payment</th><th>Total</th><th>Status</th><th></th></tr></thead>
+        <tbody id="orders-body"></tbody>
+      </table></div>
+      <p class="empty" id="orders-empty" hidden>No orders found.</p>
+    </div>
+
+    <div class="panel" id="customers-panel" hidden>
+      <div class="toolbar">
+        <input id="q2" type="search" placeholder="Search name, email, phone…" aria-label="Search customers">
+        <button type="button" id="export-customers">Export CSV</button>
+      </div>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Name</th><th>Email</th><th>Mobile</th><th>Orders</th><th>Total spent</th><th>Last order</th></tr></thead>
+        <tbody id="cust-body"></tbody>
+      </table></div>
+      <p class="empty" id="cust-empty" hidden>No customers found.</p>
+    </div>
+  </div></section>
+</div>
+</main>
+
+<script>
+(function(){
+
+const STATUSES = ['unpaid','pay-at-pickup','paid (demo)','preparing','ready','completed','cancelled'];
+const METHODS = { cod:'Pay at pickup', gcash:'GCash', maya:'Maya', card:'Card' };
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = n => '₱' + Number(n||0).toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2});
+const read = (k,d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const getOrders = () => read('bb-orders', []);
+const getUsers = () => Object.values(read('bb-users', {}));
+const fmtDate = iso => { const d = new Date(iso); return isNaN(d) ? '—' : d.toLocaleString('en-PH',{dateStyle:'medium',timeStyle:'short'}); };
+const badgeClass = s => /cancel/.test(s) ? 'cancelled' : /paid/.test(s) ? 'paid' : /ready|completed/.test(s) ? s : '';
+
+
+/* ---- Orders ---- */
+function filteredOrders(){
+  const q = $('q').value.trim().toLowerCase(), st = $('f-status').value, m = $('f-method').value;
+  return getOrders().map((o,i)=>({...o,_i:i})).filter(o =>
+    (!st || o.status === st) && (!m || o.method === m) &&
+    (!q || [o.id,o.name,o.phone,o.email,...(o.items||[]).map(i=>i.name)].join(' ').toLowerCase().includes(q))
+  ).sort((a,b)=> new Date(b.date) - new Date(a.date));
+}
+function renderOrders(){
+  const rows = filteredOrders();
+  $('orders-body').innerHTML = rows.map(o => `
+    <tr>
+      <td><strong>${esc(o.id)}</strong></td>
+      <td>${esc(fmtDate(o.date))}</td>
+      <td>${esc(o.name)}<br><small>${esc(o.phone)}<br>${esc(o.email)}</small></td>
+      <td><ul>${(o.items||[]).map(i=>`<li>${esc(i.qty)} × ${esc(i.name)}${i.opt?' ('+esc(i.opt)+')':''}</li>`).join('')}</ul></td>
+      <td>${esc(METHODS[o.method] || o.method)}</td>
+      <td><strong>${money(o.total)}</strong></td>
+      <td><span class="badge ${badgeClass(o.status)}">${esc(o.status)}</span><br>
+        <select data-status="${o._i}" aria-label="Change status of ${esc(o.id)}">
+          ${[...new Set([...STATUSES,o.status])].map(s=>`<option${s===o.status?' selected':''}>${esc(s)}</option>`).join('')}
+        </select></td>
+      <td><button type="button" class="link-btn" data-del="${o._i}">Delete</button></td>
+    </tr>`).join('');
+  $('orders-empty').hidden = rows.length > 0;
+}
+$('orders-body').addEventListener('change', e => {
+  const sel = e.target.closest('[data-status]'); if (!sel) return;
+  const all = getOrders(); if (!all[sel.dataset.status]) return;
+  all[sel.dataset.status].status = sel.value;
+  localStorage.setItem('bb-orders', JSON.stringify(all)); render();
+});
+$('orders-body').addEventListener('click', e => {
+  const b = e.target.closest('[data-del]'); if (!b) return;
+  const all = getOrders(), o = all[b.dataset.del]; if (!o) return;
+  if (!confirm(`Delete order ${o.id}? This cannot be undone.`)) return;
+  all.splice(b.dataset.del, 1);
+  localStorage.setItem('bb-orders', JSON.stringify(all)); render();
+});
+
+/* ---- Customers (password hash/salt are never shown) ---- */
+function customerRows(){
+  const orders = getOrders(), q = $('q2').value.trim().toLowerCase();
+  return getUsers().map(u => {
+    const mine = orders.filter(o => (o.email||'').toLowerCase() === u.email && !/cancel/.test(o.status));
+    const last = mine.map(o=>o.date).sort().pop();
+    return { name:u.name, email:u.email, phone:u.phone, count:mine.length, spent:mine.reduce((s,o)=>s+(+o.total||0),0), last };
+  }).filter(c => !q || [c.name,c.email,c.phone].join(' ').toLowerCase().includes(q))
+    .sort((a,b)=> b.spent - a.spent);
+}
+function renderCustomers(){
+  const rows = customerRows();
+  $('cust-body').innerHTML = rows.map(c => `
+    <tr><td><strong>${esc(c.name)}</strong></td><td>${esc(c.email)}</td><td>${esc(c.phone)}</td>
+    <td>${c.count}</td><td>${money(c.spent)}</td><td>${c.last ? esc(fmtDate(c.last)) : '—'}</td></tr>`).join('');
+  $('cust-empty').hidden = rows.length > 0;
+}
+
+/* ---- Stats ---- */
+function renderStats(){
+  const o = getOrders(), live = o.filter(x => !/cancel/.test(x.status));
+  const today = new Date().toDateString();
+  const pending = o.filter(x => !/ready|completed|cancel/.test(x.status)).length;
+  $('stats').innerHTML = [
+    ['Total orders', o.length],
+    ['Orders today', o.filter(x => new Date(x.date).toDateString() === today).length],
+    ['To prepare', pending],
+    ['Revenue (excl. cancelled)', money(live.reduce((s,x)=>s+(+x.total||0),0))],
+    ['Customers', getUsers().length]
+  ].map(([l,v]) => `<div class="stat"><small>${l}</small><strong>${v}</strong></div>`).join('');
+}
+
+/* ---- CSV export ---- */
+function csv(rows){
+  return rows.map(r => r.map(v => {
+    let s = String(v ?? '');
+    if (/^[=+\-@]/.test(s)) s = "'" + s;          // block spreadsheet formula injection
+    return '"' + s.replace(/"/g,'""') + '"';
+  }).join(',')).join('\n');
+}
+function download(name, text){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff'+text],{type:'text/csv'}));
+  a.download = name; a.click(); URL.revokeObjectURL(a.href);
+}
+$('export-orders').addEventListener('click', () => download('orders.csv', csv([
+  ['Order ID','Date','Name','Phone','Email','Payment','Items','Total','Status'],
+  ...filteredOrders().map(o => [o.id,o.date,o.name,o.phone,o.email,METHODS[o.method]||o.method,
+    (o.items||[]).map(i=>`${i.qty}x ${i.name}${i.opt?' ('+i.opt+')':''}`).join('; '),o.total,o.status])
+])));
+$('export-customers').addEventListener('click', () => download('customers.csv', csv([
+  ['Name','Email','Mobile','Orders','Total spent','Last order'],
+  ...customerRows().map(c => [c.name,c.email,c.phone,c.count,c.spent,c.last||''])
+])));
+
+/* ---- Tabs & filters ---- */
+function showTab(t){
+  const o = t === 'orders';
+  $('orders-panel').hidden = !o; $('customers-panel').hidden = o;
+  $('tab-orders').setAttribute('aria-selected', o); $('tab-customers').setAttribute('aria-selected', !o);
+}
+$('tab-orders').onclick = () => showTab('orders');
+$('tab-customers').onclick = () => showTab('customers');
+STATUSES.forEach(s => $('f-status').insertAdjacentHTML('beforeend', `<option>${esc(s)}</option>`));
+['q','f-status','f-method'].forEach(id => $(id).addEventListener('input', renderOrders));
+$('q2').addEventListener('input', renderCustomers);
+
+function render(){ renderStats(); renderOrders(); renderCustomers(); }
+window.addEventListener('storage', () => { if (!$('dash').hidden) render(); }); // updates when another tab places an order
+render();
+})();
+</script>
+</body>
+</html>
